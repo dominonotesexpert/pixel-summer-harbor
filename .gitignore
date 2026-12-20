@@ -1,0 +1,4 @@
+node_modules/
+tmp/
+renders/
+.DS_Store
