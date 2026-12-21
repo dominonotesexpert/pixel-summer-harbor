@@ -33,13 +33,13 @@ Open **https://dominonotesexpert.github.io/pixel-summer-harbor/** in any desktop
 | **03** | **Dynamic Reflections** | Subsurface lakebed refraction uses short wave offsets, while pier, shoreline, and the inverted-camera 3D launch reflection stretch more strongly across water ripples. |
 | **04** | **Shore & Piling Foam Rings** | Analytical concentric lapping waves and broken foam fringes computed directly from Euclidean distance to the 51-vertex shoreline polyline, 4 dock pilings, and hull contour — zero fluid grid required. |
 | **05** | **4-Point Buoyancy** | Directly uses Cozywater's 30-line `Floater` (`vendor/floater.ts`, radius `1.04 m`, `tilt 0.82`, `ease 0.155`) sampling a shared 3-sine swell at bow, stern, port, and starboard, plus turn-rate banking. |
-| **06** | **Curved Sailed-Path Wake & Spray** | Uses Cozywater's `WakeState` historical polyline (`MAX_TRAIL` expanded `20 → 160`, spacing `1.0 m → 0.20 m`) so the wake bends naturally along curved turns instead of swinging rigidly behind the hull. The real-time WebGL2 demo rasterizes all active segments in **1 instanced draw call** using hardware depth-buffer Voronoi projection (`gl_FragDepth = dist / 145`), paired with ballistic droplets spawned from historical boat poses. |
+| **06** | **Curved Sailed-Path Wake & Spray** | Uses Cozywater's `WakeState` historical polyline (`MAX_TRAIL` expanded `20 → 160`, spacing `1.0 m → 0.20 m`) so the wake bends naturally along curved turns instead of swinging rigidly behind the hull. The real-time WebGL2 demo evaluates each segment's directional lateral wave lobe into a `288×288` `WakeField` in **1 instanced draw call** using hardware `gl.MAX` superposition (eliminating Voronoi bisector seams on tight 360° turns and self-crossing wakes), paired with ballistic droplets spawned from historical boat poses. |
 
 ## Real-Time WebGL2 vs Offline C++17 Reference Renderer
 
 This repository includes **both**:
 
-1. **Real-Time Browser Lab (`index.html` & `shaders/summer_harbor_water.frag`):** Runs live at `60 FPS` on WebGL2 by moving the procedural 3D boat mesh, hardware Z-buffer polyline `WakeField`, spray particles, and 6-layer pixel water composite onto the GPU.
+1. **Real-Time Browser Lab (`index.html` & `shaders/summer_harbor_water.frag`):** Runs live on WebGL2 by moving the procedural 3D boat mesh, instanced Huygens `gl.MAX` `WakeField`, spray particles, and 6-layer pixel water composite onto the GPU. (Tip: append `?donut=1` to stress-test a tight 360°+ self-crossing donut turn.)
 2. **Original Offline C++17 + Node.js Reference Renderer (`render.sh`, `src/`):** Generates the `1152×1152 @ 60 fps` (2× nearest-neighbor from `576×576`), 12-second (720-frame) silent tutorial video (`renders/Summer-Harbor-v01.mp4`). Offline video framerate does not represent browser runtime performance; see the live WebGL2 demo above for real-time performance.
 
 ### Local Reproduction of the Offline Reference Video

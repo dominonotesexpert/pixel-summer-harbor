@@ -14,8 +14,8 @@ uniform sampler2D uMask0;   // Opaque RGB: R:margin  G:(shore+16)/180  B:ref
 uniform sampler2D uMask1;   // Opaque RGB: R:shallow  G:foamEdge/64  B:(post+12)/76
 uniform sampler2D uMask2;   // Opaque RGB: R:treeMask  G:edgeY/255
 uniform sampler2D uTbl;     // 512x512 hashed value-noise lookup table
-uniform sampler2D uWake0;   // FBO (flipped Y): RG:16-bit dist/145  B:age/5  A:spd/12
-uniform sampler2D uWake1;   // FBO (flipped Y): R:along/700  G:tailFade  B:firstSeg  A:valid
+uniform sampler2D uWake0;   // FBO (flipped Y, gl.MAX): R:wake/2 G:wash/2 B:arm/3 A:swash/4
+uniform sampler2D uWake1;   // FBO (flipped Y, gl.MAX): R:flux+ G:flux- B:0 A:valid
 uniform sampler2D uMirror;  // FBO (flipped Y): mirrored 3D launch reflection
 uniform sampler2D uHull;    // FBO (flipped Y): 3D launch hull sprite with 1px outline
 uniform sampler2D uSpray;   // FBO (flipped Y): animated sun glints & ballistic spray droplets
@@ -184,51 +184,20 @@ void main() {
       float wake = 0.0, arm = 0.0, ripple = 0.0, swash = 0.0, crest = 0.0, wash = 0.0, flux = 0.0;
       float nearSurface = 0.0;
 
-      // Layer 06: Sailed-path wake field (hardware Z-buffer polyline distance field)
-      vec4 wk0 = texelFetch(uWake0, fboPx(ix, iy), 0);
-      vec4 wk1 = texelFetch(uWake1, fboPx(ix, iy), 0);
-      if (wk1.a > 0.5 && uLWake > 0.001) {
-        float r = ((wk0.r * 255.0 * 256.0 + wk0.g * 255.0) / 65535.0) * 145.0;
-        float age = wk0.b * 5.0;
-        float fSpd = wk0.a * 12.0;
-        float len = wk1.r * 700.0;
-        float tailFade = wk1.g;
-        float firstSeg = wk1.b;
-
-        float v = sat((fSpd - 0.55) / 5.5);
-        float dur = (1.0 - sstep(1.46, 3.32, age)) * fexp(0.59 * age);
-        float k = v * dur * tailFade * uLWake * uWakeGain;
-        if (firstSeg > 0.5 && along > 2.0) k *= sstep(8.0, 0.0, along);
-
-        float noise1 = valNoise(x * 0.18 - t * 1.2, y * 0.22 + t * 0.95);
-        float noise2 = valNoise(x * 0.055 + 0.28 * t, y * 0.077 - 0.62 * t);
-        float noise3 = valNoise(x * 0.53 - 0.95 * t, y * 0.69 + t * 0.55);
-        float base = 16.0 + len * 0.095 + min(age, 2.4) * 4.7;
-        float jagged = (noise1 - 0.5) * 7.0 + (noise2 - 0.5) * 10.0 + (noise3 - 0.5) * 4.0;
-        float dd = r - base - jagged * 0.68;
-        float outer = dd - 6.0 - age * 6.0;
-        float line = bell(dd / (3.86 + age * 1.35));
-        float burst = bell(outer / (2.4 + age));
-        float falloff = sstep(0.0, 24.0, len) * k;
-
-        float high = sin(dd * 0.27 - 2.8 * t + 0.22 * noise1)
-                   * bell((dd - 4.0) / (19.0 + age * 7.0)) * falloff;
-        ripple = high * 4.0;
-        crest = max(0.0, high) * 0.6;
-        flux = high;
-
-        float swell = bell((dd - 16.0 - age * 8.0) / 2.3) * sstep(0.32, 0.68, noise2);
-        float gap = 1.0 - sstep(0.86, 1.98, age) * sstep(0.25, 0.68, noise1);
-        arm = falloff * (line * 1.2 + burst * 0.54 + swell * 0.49)
-            * (0.52 + 0.8 * noise1 + 0.61 * noise3) * gap;
-
-        float behind = sstep(38.0, 70.0, len);
-        float vv = (r + 0.47 * jagged) / (13.0 + age * 3.4);
-        wash = bell(vv * 1.18) * behind * k * fexp(1.55 * age) * 1.3;
-        float scallop = 0.25 + 0.57 * noise3 + 0.27 * noise2;
-        float sprayScale = 1.6 * noise1 + 0.8 * noise2 + 0.8 * noise3;
-        swash = wash * (0.26 + scallop * 0.67) * sprayScale;
-        wake = falloff * bell(dd / (14.0 + age * 3.0)) * gap + 0.44 * wash;
+      // Layer 06: Sailed-path wake field (288x288 Huygens directional-lobe + gl.MAX superposition,
+      // bilinearly sampled then pixel-stepped via crush() at full 576x576; zero Voronoi turn seams)
+      vec2 wakeUv = vec2((x + 0.5) / W, 1.0 - (y + 0.5) / W);
+      vec4 wk0 = texture(uWake0, wakeUv);
+      vec4 wk1 = texture(uWake1, wakeUv);
+      if ((wk0.r + wk0.g + wk0.b + wk0.a + wk1.r + wk1.g) > 0.002 && uLWake > 0.001) {
+        float wg = uLWake * uWakeGain;
+        wake = wk0.r * 2.0 * wg;
+        wash = wk0.g * 2.0 * wg;
+        arm = wk0.b * 3.0 * wg;
+        swash = wk0.a * 4.0 * wg;
+        flux = (wk1.r - wk1.g) * wg;
+        ripple = flux * 4.0;
+        crest = max(0.0, flux) * 0.6;
       }
 
       // Hull collar lapping rings & propeller churn
